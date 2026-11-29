@@ -88,6 +88,85 @@ const saveLocalCommunityLinks = (list: any[]) => {
 };
 
 // ----------------------------------------------------
+// REAL-TIME CLOUD COMMUNITY LINKS ENGINE (Global Sync via Google Apps Script)
+// ----------------------------------------------------
+let inFlightCommunityFetch: Promise<any[]> | null = null;
+let lastCommunityFetchTime = 0;
+let cachedCommunityData: any[] | null = null;
+
+async function fetchCloudCommunity(forceFresh = false): Promise<any[]> {
+  if (!forceFresh && cachedCommunityData && (Date.now() - lastCommunityFetchTime < 5000)) {
+    return cachedCommunityData;
+  }
+  if (inFlightCommunityFetch) {
+    return inFlightCommunityFetch;
+  }
+
+  inFlightCommunityFetch = (async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const url = `${GOOGLE_SCRIPT_SECURITY_URL}?action=getComplaints&email=${encodeURIComponent(SECURITY_REGISTRY_EMAIL)}`;
+      const res = await fetch(url, {
+        method: 'GET',
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+          const commEntries = json.data.filter((d: any) => d && (d.subject === 'COMMUNITY_REGISTRY' || safeStr(d.ticketId).startsWith('COMM-')));
+          commEntries.sort((a: any, b: any) => (Number(b.slNo) || 0) - (Number(a.slNo) || 0));
+          const latestEntry = commEntries[0];
+          if (latestEntry && latestEntry.description) {
+            try {
+              const parsed = JSON.parse(latestEntry.description);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                saveLocalCommunityLinks(parsed);
+                cachedCommunityData = parsed;
+                lastCommunityFetchTime = Date.now();
+                return parsed;
+              }
+            } catch {}
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("fetchCloudCommunity notice:", err);
+    } finally {
+      inFlightCommunityFetch = null;
+    }
+    const fallback = getLocalCommunityLinks();
+    cachedCommunityData = fallback;
+    lastCommunityFetchTime = Date.now();
+    return fallback;
+  })();
+
+  return inFlightCommunityFetch;
+}
+
+async function pushCloudCommunity(links: any[]): Promise<void> {
+  saveLocalCommunityLinks(links);
+  cachedCommunityData = links;
+  lastCommunityFetchTime = Date.now();
+
+  try {
+    const payload = JSON.stringify(links);
+    const ticketId = `COMM-${Date.now()}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const url = `${GOOGLE_SCRIPT_SECURITY_URL}?action=addComplain&email=${encodeURIComponent(SECURITY_REGISTRY_EMAIL)}&subject=COMMUNITY_REGISTRY&ticketId=${encodeURIComponent(ticketId)}&description=${encodeURIComponent(payload)}`;
+    await fetch(url, {
+      method: 'GET',
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+  } catch (err) {
+    console.warn("pushCloudCommunity notice:", err);
+  }
+}
+
+// ----------------------------------------------------
 // REAL-TIME CLOUD SECURITY ENGINE (Global Shared Sync via Google Apps Script)
 // ----------------------------------------------------
 let inFlightSecurityFetch: Promise<{ blacklist: any[]; devices: any[] }> | null = null;
@@ -889,7 +968,8 @@ export const callSupabase = async (data: any, fallbackCallApi: (d: any) => Promi
   }
 
   if (action === "getCommunityLinks") {
-    return { success: true, data: getLocalCommunityLinks() };
+    const data = await fetchCloudCommunity(false);
+    return { success: true, data };
   }
 
   if (action === "addCommunityLink") {
@@ -898,7 +978,7 @@ export const callSupabase = async (data: any, fallbackCallApi: (d: any) => Promi
     const link = safeStr(data.link);
     const logo = safeStr(data.logo);
 
-    const cur = getLocalCommunityLinks();
+    const cur = await fetchCloudCommunity(true);
     const newEntry = {
       id: Date.now(),
       slNo: cur.length + 1,
@@ -908,21 +988,19 @@ export const callSupabase = async (data: any, fallbackCallApi: (d: any) => Promi
       logo,
       createdAt: new Date().toISOString()
     };
-    cur.push(newEntry);
-    saveLocalCommunityLinks(cur);
+    const updated = [...cur, newEntry];
+    await pushCloudCommunity(updated);
 
-    syncToSupabase(data).catch(() => {});
-    return { success: true, message: `Community link for ${platform} created successfully!`, entry: newEntry };
+    return { success: true, message: `Community link for ${platform} created successfully!`, entry: newEntry, data: updated };
   }
 
   if (action === "deleteCommunityLink") {
     const id = Number(data.id);
-    const cur = getLocalCommunityLinks();
+    const cur = await fetchCloudCommunity(true);
     const updated = cur.filter(c => Number(c.id) !== id);
-    saveLocalCommunityLinks(updated);
+    await pushCloudCommunity(updated);
 
-    syncToSupabase(data).catch(() => {});
-    return { success: true, message: "Community link deleted." };
+    return { success: true, message: "Community link deleted.", data: updated };
   }
 
   // Real-time Pending Requests Telemetry Aggregator for Admin Terminal

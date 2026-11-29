@@ -1100,21 +1100,26 @@ export default function App() {
         logo: commLogo.trim(),
         link: commJoinLink.trim()
       });
-      const current = Array.isArray(communityLinks) ? communityLinks : [];
-      const newEntry = {
-        id: Date.now(),
-        slNo: current.length + 1,
-        platform: commPlatform.trim(),
-        title: commTitle.trim(),
-        logo: commLogo.trim(),
-        link: commJoinLink.trim(),
-        createdAt: new Date().toISOString()
-      };
-      const updated = [...current, newEntry];
-      setCommunityLinks(updated);
-      try { localStorage.setItem('crwo_community_links_cache', JSON.stringify(updated)); } catch (e) {}
+      if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+        setCommunityLinks(res.data);
+        try { localStorage.setItem('crwo_community_links_cache', JSON.stringify(res.data)); } catch (e) {}
+      } else {
+        const current = Array.isArray(communityLinks) ? communityLinks : [];
+        const newEntry = res?.entry || {
+          id: Date.now(),
+          slNo: current.length + 1,
+          platform: commPlatform.trim(),
+          title: commTitle.trim(),
+          logo: commLogo.trim(),
+          link: commJoinLink.trim(),
+          createdAt: new Date().toISOString()
+        };
+        const updated = [...current, newEntry];
+        setCommunityLinks(updated);
+        try { localStorage.setItem('crwo_community_links_cache', JSON.stringify(updated)); } catch (e) {}
+      }
 
-      addNotification("Community Platform Link added successfully!");
+      addNotification("Community Platform Link added to Cloud successfully!");
       sendNativePushNotification(
         "CRWO Community & Channel Alert",
         `New Community Link: "${commTitle.trim()}" posted by Admin!`
@@ -1148,11 +1153,16 @@ export default function App() {
   const handleDeleteCommunityLink = async (id: number) => {
     if (!confirm("Are you sure you want to remove this community link?")) return;
     try {
-      await callApi({ action: 'deleteCommunityLink', id });
-      const current = Array.isArray(communityLinks) ? communityLinks : [];
-      const filtered = current.filter((item: any) => item.id !== id);
-      setCommunityLinks(filtered);
-      try { localStorage.setItem('crwo_community_links_cache', JSON.stringify(filtered)); } catch (e) {}
+      const res = await callApi({ action: 'deleteCommunityLink', id });
+      if (res && res.success && Array.isArray(res.data)) {
+        setCommunityLinks(res.data);
+        try { localStorage.setItem('crwo_community_links_cache', JSON.stringify(res.data)); } catch (e) {}
+      } else {
+        const current = Array.isArray(communityLinks) ? communityLinks : [];
+        const filtered = current.filter((item: any) => item.id !== id);
+        setCommunityLinks(filtered);
+        try { localStorage.setItem('crwo_community_links_cache', JSON.stringify(filtered)); } catch (e) {}
+      }
       addNotification("Community link removed.");
       fetchCommunityLinks();
     } catch (err) {
@@ -2197,12 +2207,23 @@ export default function App() {
   useEffect(() => {
     // Request native Android/Web notification permission
     requestNativeNotificationPermission().catch(console.warn);
+    fetchCommunityLinks();
   }, []);
+
+  useEffect(() => {
+    if (communityModalOpen) {
+      fetchCommunityLinks();
+    }
+  }, [communityModalOpen]);
 
   useEffect(() => {
     if (!adminAuthenticated) return;
     fetchAdminPendingRequests();
-    const interval = setInterval(fetchAdminPendingRequests, 15000);
+    fetchCommunityLinks();
+    const interval = setInterval(() => {
+      fetchAdminPendingRequests();
+      fetchCommunityLinks();
+    }, 15000);
     return () => clearInterval(interval);
   }, [adminAuthenticated]);
 
@@ -2264,6 +2285,7 @@ export default function App() {
       fetchUserAdvances(userEmail);
       fetchUserKyc(userEmail);
       fetchUserCheques(userEmail);
+      fetchCommunityLinks();
     }, 15000);
     return () => clearInterval(interval);
   }, [userEmail]);
