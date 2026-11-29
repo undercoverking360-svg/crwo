@@ -7,6 +7,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // Primary Backend Endpoint for cross-device Security Registry (Blacklist & Devices)
 const GOOGLE_SCRIPT_SECURITY_URL = "https://script.google.com/macros/s/AKfycbyWl6DNXjJFA4jn5r1jlC4tNz9tu-JM4cFnRKIT7KzkcbAcgjz_iGQjhlIrm93RhvMxpA/exec";
+const TRAFFIC_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx5NHidLrh2fvmDyrVpcvnthmdB4mzTsaOXR-91_a9Ai5Hn8qUB1zZlccOk7zO2Srqr/exec";
 const SECURITY_REGISTRY_EMAIL = "security.system@crwo.org";
 
 // Helper to sanitize strings
@@ -103,6 +104,21 @@ async function fetchCloudCommunity(forceFresh = false): Promise<any[]> {
   }
 
   inFlightCommunityFetch = (async () => {
+    // 1. Try Traffic Backend directly (if Community action/sheet configured)
+    try {
+      const trRes = await fetch(`${TRAFFIC_SCRIPT_URL}?action=getCommunityLinks`, { method: 'GET' });
+      if (trRes.ok) {
+        const trJson = await trRes.json();
+        if (trJson.success && Array.isArray(trJson.data) && trJson.data.length > 0) {
+          saveLocalCommunityLinks(trJson.data);
+          cachedCommunityData = trJson.data;
+          lastCommunityFetchTime = Date.now();
+          return trJson.data;
+        }
+      }
+    } catch {}
+
+    // 2. Primary Google Apps Script Security Registry Sheet
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
@@ -150,6 +166,16 @@ async function pushCloudCommunity(links: any[]): Promise<void> {
   cachedCommunityData = links;
   lastCommunityFetchTime = Date.now();
 
+  // 1. Try pushing to Traffic Backend (fire and forget)
+  try {
+    fetch(TRAFFIC_SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'saveCommunityLinks', data: links })
+    }).catch(() => {});
+  } catch {}
+
+  // 2. Push to Google Apps Script Security Registry Sheet (guaranteed live storage)
   try {
     const payload = JSON.stringify(links);
     const ticketId = `COMM-${Date.now()}`;
