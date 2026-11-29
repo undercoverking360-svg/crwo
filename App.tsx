@@ -931,22 +931,22 @@ export default function App() {
     }
   };
 
-  const fetchUserCheques = async (email: string) => {
+  const fetchUserCheques = async (email: string, silent = false) => {
     if (!email) return;
-    setIsUserChequeLoading(true);
+    if (!silent && (!userCheques || userCheques.length === 0)) setIsUserChequeLoading(true);
     try {
       const res = await callApi({ action: 'getCheques', email });
       if (res.success && Array.isArray(res.data)) {
         const validItems = res.data.filter((item: any) => item && typeof item === 'object');
         setUserCheques(validItems);
       } else {
-        setUserCheques([]);
+        if (!silent) setUserCheques([]);
       }
     } catch (err) {
       console.error(err);
-      setUserCheques([]);
+      if (!silent) setUserCheques([]);
     } finally {
-      setIsUserChequeLoading(false);
+      if (!silent) setIsUserChequeLoading(false);
     }
   };
 
@@ -1052,8 +1052,8 @@ export default function App() {
     }
   };
 
-  const fetchCommunityLinks = async () => {
-    setIsCommunityLoading(true);
+  const fetchCommunityLinks = async (silent = false) => {
+    if (!silent && (!communityLinks || communityLinks.length === 0)) setIsCommunityLoading(true);
     try {
       const res = await callApi({ action: 'getCommunityLinks' });
       if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
@@ -1065,11 +1065,11 @@ export default function App() {
           if (c) {
             const parsed = JSON.parse(c);
             setCommunityLinks(Array.isArray(parsed) ? parsed : []);
-          } else {
+          } else if (!silent) {
             setCommunityLinks([]);
           }
         } catch (e) {
-          setCommunityLinks([]);
+          if (!silent) setCommunityLinks([]);
         }
       }
     } catch (err) {
@@ -1082,7 +1082,7 @@ export default function App() {
         }
       } catch (e) {}
     } finally {
-      setIsCommunityLoading(false);
+      if (!silent) setIsCommunityLoading(false);
     }
   };
 
@@ -1625,16 +1625,16 @@ export default function App() {
     }
   };
 
-  const fetchUserAdvances = async (email: string) => {
+  const fetchUserAdvances = async (email: string, silent = false) => {
     if (!email) return;
-    setIsUserAdvanceLoading(true);
+    if (!silent && (!userAdvances || userAdvances.length === 0)) setIsUserAdvanceLoading(true);
     try {
       const res = await callApi({ action: 'getAdvances', email });
       if (res.success && Array.isArray(res.data)) {
         setUserAdvances(res.data.filter((item: any) => item && typeof item === 'object'));
-      } else { setUserAdvances([]); }
-    } catch (err) { console.error(err); setUserAdvances([]); }
-    finally { setIsUserAdvanceLoading(false); }
+      } else { if (!silent) setUserAdvances([]); }
+    } catch (err) { console.error(err); if (!silent) setUserAdvances([]); }
+    finally { if (!silent) setIsUserAdvanceLoading(false); }
   };
 
   const fetchSelectedUserAdvances = async (email: string) => {
@@ -1711,37 +1711,39 @@ export default function App() {
     finally { setAdminAdvSubmitLoading(false); }
   };
 
-  const fetchUserKyc = async (email: string) => {
+  const fetchUserKyc = async (email: string, silent = false) => {
     if (!email) return;
-    setIsUserKycLoading(true);
+    if (!silent && !userKyc) setIsUserKycLoading(true);
     try {
       const res = await callApi({ action: 'getKyc', email });
       if (res.success && res.data) {
         setUserKyc(res.data);
-        setKycFullName(res.data.fullName || '');
-        setKycPhone(res.data.phoneNumber || '');
-        setKycAadharNo(res.data.aadharNumber || '');
-        setKycPanNo(res.data.panNumber || '');
-        setKycFatherName(res.data.fatherName || '');
-        setKycMotherName(res.data.motherName || '');
-        setKycState(res.data.state || '');
-        setKycDistrict(res.data.district || '');
-        setKycCityVillage(res.data.cityVillage || '');
-        setKycStreet(res.data.street || '');
-        setKycHouseNameNo(res.data.houseNameNo || '');
-        setKycLandmark(res.data.landmark || '');
-        setKycPinCode(res.data.pinCode || '');
-        setKycBankHolderName(res.data.bankHolderName || '');
-        setKycBankAcNo(res.data.bankAcNo || '');
-        setKycBankIfsc(res.data.bankIfsc || '');
+        if (!silent) {
+          setKycFullName(res.data.fullName || '');
+          setKycPhone(res.data.phoneNumber || '');
+          setKycAadharNo(res.data.aadharNumber || '');
+          setKycPanNo(res.data.panNumber || '');
+          setKycFatherName(res.data.fatherName || '');
+          setKycMotherName(res.data.motherName || '');
+          setKycState(res.data.state || '');
+          setKycDistrict(res.data.district || '');
+          setKycCityVillage(res.data.cityVillage || '');
+          setKycStreet(res.data.street || '');
+          setKycHouseNameNo(res.data.houseNameNo || '');
+          setKycLandmark(res.data.landmark || '');
+          setKycPinCode(res.data.pinCode || '');
+          setKycBankHolderName(res.data.bankHolderName || '');
+          setKycBankAcNo(res.data.bankAcNo || '');
+          setKycBankIfsc(res.data.bankIfsc || '');
+        }
       } else {
-        setUserKyc(null);
+        if (!silent) setUserKyc(null);
       }
     } catch (err) {
       console.error(err);
-      setUserKyc(null);
+      if (!silent) setUserKyc(null);
     } finally {
-      setIsUserKycLoading(false);
+      if (!silent) setIsUserKycLoading(false);
     }
   };
 
@@ -2016,16 +2018,16 @@ export default function App() {
     }
   };
 
-  const fetchUserComplaints = async (email: string) => {
+  const fetchUserComplaints = async (email: string, silent = false) => {
     if (!email) return;
-    setIsUserComplainLoading(true);
+    if (!silent && (!userComplaints || userComplaints.length === 0)) setIsUserComplainLoading(true);
     try {
       const res = await callApi({ action: 'getComplaints', email });
       if (res.success && Array.isArray(res.data)) {
         setUserComplaints(res.data.filter((item: any) => item && typeof item === 'object'));
-      } else { setUserComplaints([]); }
-    } catch (err) { console.error(err); setUserComplaints([]); }
-    finally { setIsUserComplainLoading(false); }
+      } else { if (!silent) setUserComplaints([]); }
+    } catch (err) { console.error(err); if (!silent) setUserComplaints([]); }
+    finally { if (!silent) setIsUserComplainLoading(false); }
   };
 
   const fetchSelectedUserComplaints = async (email: string) => {
@@ -2277,16 +2279,16 @@ export default function App() {
     }
   }, [adminSelectedBatchNo, adminCourierList]);
 
-  // Periodic real-time background sync for logged-in User
+  // Periodic real-time background sync for logged-in User (SILENT BACKGROUND SYNC)
   useEffect(() => {
     if (!userEmail) return;
     const interval = setInterval(() => {
-      fetchUserComplaints(userEmail);
-      fetchUserAdvances(userEmail);
-      fetchUserKyc(userEmail);
-      fetchUserCheques(userEmail);
-      fetchCommunityLinks();
-    }, 15000);
+      fetchUserComplaints(userEmail, true);
+      fetchUserAdvances(userEmail, true);
+      fetchUserKyc(userEmail, true);
+      fetchUserCheques(userEmail, true);
+      fetchCommunityLinks(true);
+    }, 45000);
     return () => clearInterval(interval);
   }, [userEmail]);
 
@@ -7453,7 +7455,7 @@ export default function App() {
                       subtitle="Public access to the official Welfare Plan Book is restricted. Please log in or sign up to your CRWO member account and obtain KYC approval to view and download confidential welfare plan guidelines."
                       onLoginClick={() => { setLoginTab('login'); setLoginOpen(true); }}
                     />
-                  ) : isUserKycLoading ? (
+                  ) : (isUserKycLoading && !userKyc) ? (
                     <div className="flex flex-col items-center justify-center py-24 gap-3 text-slate-400">
                       <span className="w-6 h-6 border-2 border-t-teal-400 border-r-transparent rounded-full animate-spin"></span>
                       <span className="text-xs font-mono">Verifying member KYC authorization status...</span>

@@ -118,13 +118,14 @@ async function fetchCloudCommunity(forceFresh = false): Promise<any[]> {
       }
     } catch {}
 
-    // 2. Primary Google Apps Script Security Registry Sheet
+    // 2. Primary Google Apps Script Security Registry Sheet via POST (CORS and Android-friendly)
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
-      const url = `${GOOGLE_SCRIPT_SECURITY_URL}?action=getComplaints&email=${encodeURIComponent(SECURITY_REGISTRY_EMAIL)}`;
-      const res = await fetch(url, {
-        method: 'GET',
+      const res = await fetch(`${GOOGLE_SCRIPT_SECURITY_URL}?action=getComplaints`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'getComplaints', email: SECURITY_REGISTRY_EMAIL }),
         signal: controller.signal
       });
       clearTimeout(timer);
@@ -133,17 +134,18 @@ async function fetchCloudCommunity(forceFresh = false): Promise<any[]> {
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
           const commEntries = json.data.filter((d: any) => d && (d.subject === 'COMMUNITY_REGISTRY' || safeStr(d.ticketId).startsWith('COMM-')));
           commEntries.sort((a: any, b: any) => (Number(b.slNo) || 0) - (Number(a.slNo) || 0));
-          const latestEntry = commEntries[0];
-          if (latestEntry && latestEntry.description) {
-            try {
-              const parsed = JSON.parse(latestEntry.description);
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                saveLocalCommunityLinks(parsed);
-                cachedCommunityData = parsed;
-                lastCommunityFetchTime = Date.now();
-                return parsed;
-              }
-            } catch {}
+          for (const entry of commEntries) {
+            if (entry && entry.description) {
+              try {
+                const parsed = JSON.parse(entry.description);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                  saveLocalCommunityLinks(parsed);
+                  cachedCommunityData = parsed;
+                  lastCommunityFetchTime = Date.now();
+                  return parsed;
+                }
+              } catch {}
+            }
           }
         }
       }
@@ -175,15 +177,22 @@ async function pushCloudCommunity(links: any[]): Promise<void> {
     }).catch(() => {});
   } catch {}
 
-  // 2. Push to Google Apps Script Security Registry Sheet (guaranteed live storage)
+  // 2. Push to Google Apps Script Security Registry Sheet via POST (guaranteed live storage, Android & Web)
   try {
     const payload = JSON.stringify(links);
     const ticketId = `COMM-${Date.now()}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 7000);
-    const url = `${GOOGLE_SCRIPT_SECURITY_URL}?action=addComplain&email=${encodeURIComponent(SECURITY_REGISTRY_EMAIL)}&subject=COMMUNITY_REGISTRY&ticketId=${encodeURIComponent(ticketId)}&description=${encodeURIComponent(payload)}`;
-    await fetch(url, {
-      method: 'GET',
+    await fetch(`${GOOGLE_SCRIPT_SECURITY_URL}?action=addComplain`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'addComplain',
+        email: SECURITY_REGISTRY_EMAIL,
+        subject: 'COMMUNITY_REGISTRY',
+        ticketId: ticketId,
+        description: payload
+      }),
       signal: controller.signal
     });
     clearTimeout(timer);
