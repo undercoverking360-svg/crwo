@@ -338,11 +338,55 @@ export default function App() {
   const [isAdminNotificationOpen, setIsAdminNotificationOpen] = useState(false);
   const [isRefreshingPending, setIsRefreshingPending] = useState(false);
 
-  // User Notification Telemetry State
+  // User Notification Telemetry State & Dismissal Helpers
+  const getDismissedNotifIds = (): string[] => {
+    try {
+      const raw = localStorage.getItem('crwo_user_dismissed_notifs');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const markNotifDismissed = (id: string) => {
+    try {
+      const dismissed = getDismissedNotifIds();
+      if (!dismissed.includes(id)) {
+        dismissed.push(id);
+        localStorage.setItem('crwo_user_dismissed_notifs', JSON.stringify(dismissed.slice(-300)));
+      }
+    } catch (e) {}
+  };
+
+  const dismissSingleNotification = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    markNotifDismissed(id);
+    setUserTelemetryNotifications(prev => {
+      const updated = prev.filter(item => item.id !== id);
+      try {
+        localStorage.setItem('crwo_user_telemetry', JSON.stringify(updated));
+      } catch (err) {}
+      return updated;
+    });
+  };
+
+  const clearAllUserNotifications = () => {
+    try {
+      const currentIds = userTelemetryNotifications.map(n => n.id);
+      const dismissed = getDismissedNotifIds();
+      const combined = Array.from(new Set([...dismissed, ...currentIds]));
+      localStorage.setItem('crwo_user_dismissed_notifs', JSON.stringify(combined.slice(-300)));
+      localStorage.removeItem('crwo_user_telemetry');
+    } catch (e) {}
+    setUserTelemetryNotifications([]);
+  };
+
   const [userTelemetryNotifications, setUserTelemetryNotifications] = useState<any[]>(() => {
     try {
+      const dismissed = getDismissedNotifIds();
       const saved = localStorage.getItem('crwo_user_telemetry');
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.filter((item: any) => item && !dismissed.includes(item.id)) : [];
     } catch {
       return [];
     }
@@ -586,44 +630,36 @@ export default function App() {
   const handleUserNotificationClick = (n: any) => {
     if (!n) return;
 
+    // Permanently mark this notification as dismissed so it never pops back up
+    markNotifDismissed(n.id);
+
     const typeLower = (n.type || '').toLowerCase();
     const titleLower = (n.title || '').toLowerCase();
     const msgLower = (n.message || n.details || '').toLowerCase();
 
     let targetTab = 'ledger';
-    let tabName = 'Ledger';
 
     if (typeLower.includes('advance') || titleLower.includes('advance') || msgLower.includes('advance')) {
       targetTab = 'advance';
-      tabName = 'Advance Claims';
     } else if (typeLower.includes('complain') || typeLower.includes('support') || titleLower.includes('ticket') || titleLower.includes('complain') || titleLower.includes('support') || msgLower.includes('ticket') || msgLower.includes('complaint')) {
       targetTab = 'complain';
-      tabName = 'Support & Complaints';
     } else if (typeLower.includes('kyc') || titleLower.includes('kyc') || msgLower.includes('kyc')) {
       targetTab = 'kyc';
-      tabName = 'KYC Verification';
     } else if (typeLower.includes('cheque') || titleLower.includes('cheque') || msgLower.includes('cheque')) {
       targetTab = 'cheque';
-      tabName = 'Digital Cheques';
     } else if (typeLower.includes('courier') || typeLower.includes('parcel') || titleLower.includes('courier') || titleLower.includes('batch') || msgLower.includes('courier') || msgLower.includes('parcel')) {
       targetTab = 'courier';
-      tabName = 'Courier Tracking';
     } else if (typeLower.includes('bank') || titleLower.includes('bank') || msgLower.includes('bank')) {
       targetTab = 'acDetails';
-      tabName = 'Account Details';
     } else if (typeLower.includes('id') || titleLower.includes('id card') || msgLower.includes('id card')) {
       targetTab = 'idCard';
-      tabName = 'Member ID Card';
     } else if (typeLower.includes('guide') || titleLower.includes('guide') || titleLower.includes('tutorial') || msgLower.includes('guide') || msgLower.includes('video')) {
       targetTab = 'guide';
-      tabName = 'Tutorial Guide';
     } else if (typeLower.includes('community') || titleLower.includes('community') || msgLower.includes('discord') || msgLower.includes('telegram')) {
       setCommunityModalOpen(true);
       targetTab = 'community';
-      tabName = 'Official Community';
     } else if (typeLower.includes('referral') || titleLower.includes('referral') || msgLower.includes('referral')) {
       targetTab = 'referral';
-      tabName = 'Referrals';
     }
 
     // Direct redirection to the target module tab
@@ -642,8 +678,6 @@ export default function App() {
       } catch (e) {}
       return updated;
     });
-
-    addNotification(`Redirected to ${tabName} module.`);
   };
 
   const fetchSelectedUserLedger = async (email: string) => {
@@ -2293,10 +2327,35 @@ export default function App() {
   }, [userEmail]);
 
   // Real-time Server-Derived User Telemetry Notifications
+  // Helper to parse dates and numeric ticket IDs for sorting LATEST first
+  const parseNotifTimeValue = (item: any): number => {
+    if (!item) return 0;
+    const str = String(item.timestamp || item.replyDateTime || item.date || '');
+    if (str) {
+      const d = Date.parse(str);
+      if (!isNaN(d)) return d;
+      const m = str.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?/i);
+      if (m) {
+        let [, day, month, year, hr, min, sec, ampm] = m;
+        let h = hr ? parseInt(hr, 10) : 0;
+        if (ampm && ampm.toUpperCase() === 'PM' && h < 12) h += 12;
+        if (ampm && ampm.toUpperCase() === 'AM' && h === 12) h = 0;
+        return new Date(parseInt(year, 10), parseInt(month, 10) - 1, parseInt(day, 10), h, min ? parseInt(min, 10) : 0, sec ? parseInt(sec, 10) : 0).getTime();
+      }
+    }
+    const numMatch = String(item.id || item.title || '').match(/(\d+)/g);
+    if (numMatch && numMatch.length > 0) {
+      return parseInt(numMatch[numMatch.length - 1], 10) * 1000;
+    }
+    return 0;
+  };
+
+  // Real-time Server-Derived User Telemetry Notifications (Persistent & Latest Sorted)
   useEffect(() => {
     if (!userEmail) return;
 
     const notifs: any[] = [];
+    const dismissedIds: string[] = getDismissedNotifIds();
 
     // 1. Complaint updates (Resolved, Verifying, Rejected, or having Admin Reply)
     if (Array.isArray(userComplaints)) {
@@ -2304,14 +2363,17 @@ export default function App() {
         if (!c || !c.ticketId) return;
         const st = String(c.status || '').toUpperCase();
         if (c.adminReply || st === 'RESOLVED' || st === 'VERIFYING' || st === 'REJECTED') {
-          notifs.push({
-            id: `user-notif-comp-${c.ticketId}-${st}-${c.adminReply ? 'replied' : 'status'}`,
-            title: `Complaint #${c.ticketId}: ${st || 'RESOLVED'}`,
-            message: c.adminReply ? `Admin Reply: "${c.adminReply}"` : `Your complaint status has been updated to ${st}.`,
-            type: 'support',
-            timestamp: c.replyDateTime || `${c.date || ''} ${c.time || ''}`.trim() || 'Recent',
-            status: st === 'RESOLVED' ? 'RESOLVED' : 'INFO'
-          });
+          const notifId = `user-notif-comp-${c.ticketId}-${st}-${(c.adminReply || '').slice(0, 15)}`;
+          if (!dismissedIds.includes(notifId)) {
+            notifs.push({
+              id: notifId,
+              title: `Complaint #${c.ticketId}: ${st || 'RESOLVED'}`,
+              message: c.adminReply ? `Admin Reply: "${c.adminReply}"` : `Your complaint status has been updated to ${st}.`,
+              type: 'support',
+              timestamp: c.replyDateTime || `${c.date || ''} ${c.time || ''}`.trim() || 'Recent',
+              status: st === 'RESOLVED' ? 'RESOLVED' : 'INFO'
+            });
+          }
         }
       });
     }
@@ -2322,16 +2384,19 @@ export default function App() {
         if (!a || a.slNo === undefined) return;
         const cst = String(a.claimStatus || '').toUpperCase();
         if (cst && !cst.includes('PENDING')) {
-          notifs.push({
-            id: `user-notif-adv-${a.slNo}-${cst}`,
-            title: `Advance Request (SL #${a.slNo}): ${cst}`,
-            message: cst === 'SETTLED'
-              ? `Advance of ₹${a.requestedAmount || '0'} approved & settled.${a.paymentUtr ? ` UTR: ${a.paymentUtr}` : ''}`
-              : `Advance request marked ${cst}.${a.rejectionReason ? ` Reason: ${a.rejectionReason}` : ''}`,
-            type: 'advance',
-            timestamp: a.paymentDate || `${a.date || ''} ${a.time || ''}`.trim() || 'Recent',
-            status: cst === 'SETTLED' ? 'RESOLVED' : 'INFO'
-          });
+          const notifId = `user-notif-adv-${a.slNo}-${cst}`;
+          if (!dismissedIds.includes(notifId)) {
+            notifs.push({
+              id: notifId,
+              title: `Advance Request (SL #${a.slNo}): ${cst}`,
+              message: cst === 'SETTLED'
+                ? `Advance of ₹${a.requestedAmount || '0'} approved & settled.${a.paymentUtr ? ` UTR: ${a.paymentUtr}` : ''}`
+                : `Advance request marked ${cst}.${a.rejectionReason ? ` Reason: ${a.rejectionReason}` : ''}`,
+              type: 'advance',
+              timestamp: a.paymentDate || `${a.date || ''} ${a.time || ''}`.trim() || 'Recent',
+              status: cst === 'SETTLED' ? 'RESOLVED' : 'INFO'
+            });
+          }
         }
       });
     }
@@ -2340,16 +2405,19 @@ export default function App() {
     if (userKyc && typeof userKyc === 'object') {
       const kst = String(userKyc.status || userKyc.kycStatus || '').toUpperCase();
       if (kst && kst !== 'PENDING') {
-        notifs.push({
-          id: `user-notif-kyc-${kst}`,
-          title: `KYC Document: ${kst}`,
-          message: kst === 'VERIFIED'
-            ? 'Your KYC documents have been successfully verified and approved by CRWO.'
-            : `KYC status marked ${kst}.${userKyc.rejectionReason ? ` Reason: ${userKyc.rejectionReason}` : ''}`,
-          type: 'kyc',
-          timestamp: userKyc.verifiedDate || userKyc.date || 'Recent',
-          status: kst === 'VERIFIED' ? 'RESOLVED' : 'INFO'
-        });
+        const notifId = `user-notif-kyc-${kst}`;
+        if (!dismissedIds.includes(notifId)) {
+          notifs.push({
+            id: notifId,
+            title: `KYC Document: ${kst}`,
+            message: kst === 'VERIFIED'
+              ? 'Your KYC documents have been successfully verified and approved by CRWO.'
+              : `KYC status marked ${kst}.${userKyc.rejectionReason ? ` Reason: ${userKyc.rejectionReason}` : ''}`,
+            type: 'kyc',
+            timestamp: userKyc.verifiedDate || userKyc.date || 'Recent',
+            status: kst === 'VERIFIED' ? 'RESOLVED' : 'INFO'
+          });
+        }
       }
     }
 
@@ -2359,14 +2427,17 @@ export default function App() {
         if (!ch || !ch.chequeNo) return;
         const cst = String(ch.status || '').toUpperCase();
         if (cst && cst !== 'ISSUED' && cst !== 'PENDING') {
-          notifs.push({
-            id: `user-notif-cheque-${ch.chequeNo}-${cst}`,
-            title: `Cheque #${ch.chequeNo}: ${cst}`,
-            message: `Bank: ${ch.bankName || 'CRWO'} • Amount: ₹${ch.chequeAmount || '0'}${ch.trackingNo ? ` • Tracking: ${ch.trackingNo}` : ''}`,
-            type: 'system',
-            timestamp: ch.date || 'Recent',
-            status: cst === 'PAID' || cst === 'CLEARED' ? 'RESOLVED' : 'INFO'
-          });
+          const notifId = `user-notif-cheque-${ch.chequeNo}-${cst}`;
+          if (!dismissedIds.includes(notifId)) {
+            notifs.push({
+              id: notifId,
+              title: `Cheque #${ch.chequeNo}: ${cst}`,
+              message: `Bank: ${ch.bankName || 'CRWO'} • Amount: ₹${ch.chequeAmount || '0'}${ch.trackingNo ? ` • Tracking: ${ch.trackingNo}` : ''}`,
+              type: 'system',
+              timestamp: ch.date || 'Recent',
+              status: cst === 'PAID' || cst === 'CLEARED' ? 'RESOLVED' : 'INFO'
+            });
+          }
         }
       });
     }
@@ -2375,9 +2446,9 @@ export default function App() {
     try {
       const raw = localStorage.getItem('crwo_user_telemetry');
       const stored = raw ? JSON.parse(raw) : [];
-      // Clean out obsolete pending items:
+      // Clean out obsolete pending items and dismissed items:
       const cleanStored = Array.isArray(stored)
-        ? stored.filter((s: any) => s && s.status !== 'PENDING' && !s.id?.startsWith('notif-comp-submitted') && !s.id?.startsWith('notif-adv-submitted') && !s.id?.startsWith('notif-kyc-submitted'))
+        ? stored.filter((s: any) => s && s.status !== 'PENDING' && !dismissedIds.includes(s.id) && !s.id?.startsWith('notif-comp-submitted') && !s.id?.startsWith('notif-adv-submitted') && !s.id?.startsWith('notif-kyc-submitted'))
         : [];
 
       const combined = [...notifs];
@@ -2387,26 +2458,39 @@ export default function App() {
         }
       });
 
-      // Send Native Push Notification for newly detected items
+      // SORT STRICTLY BY LATEST (Newest timestamp / ticket first)
+      combined.sort((a, b) => parseNotifTimeValue(b) - parseNotifTimeValue(a));
+
+      // Limit to top 15 most recent notifications
+      const latestCombined = combined.slice(0, 15);
+
+      // Send Native Push Notification ONLY for truly new incoming items
       const prevIdsRaw = localStorage.getItem('crwo_notified_ids');
-      const prevIds: string[] = prevIdsRaw ? JSON.parse(prevIdsRaw) : [];
-      let newCount = 0;
-      combined.forEach((n) => {
-        if (!prevIds.includes(n.id)) {
-          prevIds.push(n.id);
-          newCount++;
-          sendNativePushNotification(n.title, n.message);
+      if (!prevIdsRaw) {
+        // Initial load: record current known IDs so we don't spam user on startup
+        const initialKnown = latestCombined.map(n => n.id);
+        localStorage.setItem('crwo_notified_ids', JSON.stringify(initialKnown));
+      } else {
+        const prevIds: string[] = JSON.parse(prevIdsRaw);
+        let newCount = 0;
+        latestCombined.forEach((n) => {
+          if (!prevIds.includes(n.id) && !dismissedIds.includes(n.id)) {
+            prevIds.push(n.id);
+            newCount++;
+            sendNativePushNotification(n.title, n.message);
+          }
+        });
+        if (newCount > 0) {
+          localStorage.setItem('crwo_notified_ids', JSON.stringify(prevIds.slice(-200)));
         }
-      });
-      if (newCount > 0) {
-        localStorage.setItem('crwo_notified_ids', JSON.stringify(prevIds.slice(-100)));
       }
 
-      setUserTelemetryNotifications(combined);
-      localStorage.setItem('crwo_user_telemetry', JSON.stringify(combined.slice(0, 30)));
+      setUserTelemetryNotifications(latestCombined);
+      localStorage.setItem('crwo_user_telemetry', JSON.stringify(latestCombined));
     } catch (e) {
       console.warn('Error merging user telemetry:', e);
-      setUserTelemetryNotifications(notifs);
+      notifs.sort((a, b) => parseNotifTimeValue(b) - parseNotifTimeValue(a));
+      setUserTelemetryNotifications(notifs.slice(0, 15));
     }
   }, [userComplaints, userAdvances, userKyc, userCheques, userEmail]);
 
@@ -3161,8 +3245,6 @@ export default function App() {
                         }
                         fetchAdminCouriers();
                       }
-
-                      addNotification(`Redirected to ${req.title} for ${req.userId || req.email}`);
                     }}
                     className="p-4 rounded-2xl border border-slate-800 bg-slate-900/80 hover:border-amber-500/60 hover:bg-slate-900 active:scale-[0.99] transition-all duration-200 cursor-pointer text-left space-y-2 group shadow-lg"
                   >
@@ -3268,7 +3350,16 @@ export default function App() {
                       }`}>
                         {n.title}
                       </span>
-                      <span className="text-[9px] font-mono text-slate-500">{n.timestamp}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[9px] font-mono text-slate-500">{n.timestamp}</span>
+                        <button
+                          onClick={(e) => dismissSingleNotification(e, n.id)}
+                          className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                          title="Dismiss"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
                     <p className="text-xs text-slate-300 leading-relaxed">{n.message}</p>
                     <div className="flex items-center justify-between pt-1 border-t border-slate-800/40">
@@ -3297,11 +3388,7 @@ export default function App() {
             {userTelemetryNotifications.length > 0 && (
               <div className="pt-2 border-t border-slate-800/80 flex justify-end">
                 <button
-                  onClick={() => {
-                    localStorage.removeItem('crwo_user_telemetry');
-                    setUserTelemetryNotifications([]);
-                    addNotification("Notification telemetry cleared.");
-                  }}
+                  onClick={clearAllUserNotifications}
                   className="text-[10px] text-rose-400 hover:underline cursor-pointer"
                 >
                   Clear All History
@@ -8852,12 +8939,29 @@ export default function App() {
                           <span className="w-2.5 h-2.5 rounded-full bg-teal-400 animate-pulse"></span>
                           LIVE ALERTS FEED ({userTelemetryNotifications.length})
                         </div>
-                        <button
-                          onClick={() => addNotification('Telemetry feed updated.')}
-                          className="px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-850 text-slate-300 font-semibold text-xs transition cursor-pointer"
-                        >
-                          Refresh
-                        </button>
+                        <div className="flex items-center gap-2">
+                          {userTelemetryNotifications.length > 0 && (
+                            <button
+                              onClick={clearAllUserNotifications}
+                              className="px-3 py-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 font-semibold text-xs transition cursor-pointer"
+                            >
+                              Clear All
+                            </button>
+                          )}
+                          <button
+                            onClick={() => {
+                              if (userEmail) {
+                                fetchUserComplaints(userEmail, true);
+                                fetchUserAdvances(userEmail, true);
+                                fetchUserCheques(userEmail, true);
+                                fetchUserKyc(userEmail, true);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-850 text-slate-300 font-semibold text-xs transition cursor-pointer"
+                          >
+                            Refresh
+                          </button>
+                        </div>
                       </div>
 
                       <div 
@@ -8890,13 +8994,22 @@ export default function App() {
                                 }>
                                   {n.title}
                                 </span>
-                                <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${
-                                  n.status === 'RESOLVED' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' :
-                                  n.status === 'REJECTED' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40' :
-                                  'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                                }`}>
-                                  ● {n.status || 'PENDING'}
-                                </span>
+                                <div className="flex items-center gap-2">
+                                  <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${
+                                    n.status === 'RESOLVED' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' :
+                                    n.status === 'REJECTED' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40' :
+                                    'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                  }`}>
+                                    ● {n.status || 'PENDING'}
+                                  </span>
+                                  <button
+                                    onClick={(e) => dismissSingleNotification(e, n.id)}
+                                    className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                                    title="Dismiss alert"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
                               <p className="text-xs text-slate-300 leading-relaxed">{n.message || n.details}</p>
                               <div className="text-[10px] text-slate-500 flex items-center justify-between pt-1 border-t border-slate-800/40">
